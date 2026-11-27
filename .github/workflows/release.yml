@@ -52,7 +52,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist/l2d-workbench, dist/l2d-workbench/models | Out-Null
           Copy-Item -LiteralPath target/release/l2d-workbench.exe -Destination dist/l2d-workbench/
-          Copy-Item -LiteralPath README.md -Destination dist/l2d-workbench/README.md
           Compress-Archive -Path dist/l2d-workbench -DestinationPath dist/l2d-workbench-windows-x86_64.zip
 
       - name: 创建或更新 release-latest 标签

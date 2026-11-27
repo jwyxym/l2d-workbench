@@ -12,7 +12,7 @@ if (isRenderPage) {
 }
 
 const defaults = {
-	model: "", cameraDevice: "", trackingTransport: "poll", autoStartCamera: false, autoBlink: false, blinkInterval: 4, blinkDuration: 0.2, smoothing: 0.6, mirror: true, scale: 1, x: 0, y: 0, background: "#202330", transparent: true,
+	model: "", cameraDevice: "", trackingTransport: "poll", autoStartCamera: false, autoBlink: false, blinkInterval: 4, blinkDuration: 0.2, smoothing: 0.6, mirror: true, scale: 1, x: 0, y: 0, background: "#202330", transparent: true, hotkeys: {},
 	mappings: {
 		angleX: { label: "头部左右", id: "ParamAngleX", gain: 1, offset: 0 },
 		angleY: { label: "头部上下", id: "ParamAngleY", gain: 1, offset: 0 },
@@ -36,6 +36,7 @@ const readSettings = () => {
 };
 const mergeSettings = (saved) => {
 	const merged = { ...structuredClone(defaults), ...(saved || {}) };
+	if (!merged.hotkeys || typeof merged.hotkeys !== "object" || Array.isArray(merged.hotkeys)) merged.hotkeys = {};
 	merged.mappings = {};
 	for (const [name, mapping] of Object.entries(defaults.mappings)) merged.mappings[name] = { ...mapping, ...(saved?.mappings?.[name] || {}), min: saved?.mappings?.[name]?.min ?? null, max: saved?.mappings?.[name]?.max ?? null };
 	return merged;
@@ -48,14 +49,60 @@ let saving = false;
 let saveTimer = null;
 let pendingSettings = null;
 let refreshForm = () => {};
+let refreshHotkeys = () => {};
 
 let values = {};
 let faceFound = false;
 let model = null;
+let loadedModelPath = "";
 let app = null;
 let loading = 0;
+let activeExpression = null;
 const channel = new BroadcastChannel("l2d-workbench-v2");
 const status = (message) => { const target = element(isRender ? "renderStatus" : "status"); if (target) target.textContent = message; };
+const runHotkey = async (action, report = true) => {
+	if (!model || loadedModelPath !== settings.model || !action) return;
+	try {
+		let success = true;
+		if (action.type === "motion") success = await model.motion(action.group, action.index, 3);
+		else if (action.type === "expression") {
+			const manager = model.internalModel.motionManager.expressionManager;
+			if (!manager) throw new Error("模型没有可用表情");
+			if (activeExpression === action.name) { manager.resetExpression(); activeExpression = null; }
+			else { success = await model.expression(action.name); if (success) activeExpression = action.name; }
+		} else if (action.type === "resetExpression") {
+			model.internalModel.motionManager.expressionManager?.resetExpression(); activeExpression = null;
+		} else return;
+		if (!success) throw new Error("动作或表情无法播放，请检查模型文件");
+	} catch (error) { if (report) status(`热键执行失败：${error.message}`); }
+};
+const hotkeyRequest = async (path, data) => {
+	const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-L2D-Workbench-Request": "1" }, body: JSON.stringify(data) });
+	if (!response.ok) throw new Error(await response.text());
+};
+const triggerHotkey = (action) => hotkeyRequest("/api/hotkeys/trigger", { model: settings.model, action }).catch((error) => status(`热键执行失败：${error.message}`));
+let captureRequest = Promise.resolve();
+const setHotkeyCapture = (active) => {
+	captureRequest = captureRequest.catch(() => {}).then(() => hotkeyRequest("/api/hotkeys/capture", { active })).catch((error) => status(`热键录入失败：${error.message}`));
+};
+const supportedHotkeyCode = (code) => /^(Key[A-Z]|Digit[0-9]|Numpad[0-9]|F([1-9]|1[0-9]|2[0-4]))$/.test(code) || ["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight", "Space", "Enter", "Tab", "Escape", "Backspace", "Delete", "Insert", "Home", "End", "PageUp", "PageDown", "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Backquote", "Comma", "Period", "Slash", "NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDivide", "NumpadDecimal"].includes(code);
+let hotkeySocket = null;
+let hotkeyReconnect = null;
+let hotkeyStopped = false;
+const connectHotkeys = () => {
+	if (hotkeyStopped) return;
+	const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+	const socket = new WebSocket(`${protocol}//${location.host}/api/hotkeys/ws`);
+	hotkeySocket = socket;
+	socket.onmessage = (event) => {
+		try { const message = JSON.parse(event.data); if (message.type === "hotkey" && message.model === settings.model) runHotkey(message.action); }
+		catch { status("热键消息格式错误"); }
+	};
+	socket.onclose = () => { if (hotkeySocket === socket) hotkeySocket = null; if (!hotkeyStopped) hotkeyReconnect = setTimeout(connectHotkeys, 2000); };
+};
+window.addEventListener("pagehide", () => { hotkeyStopped = true; clearTimeout(hotkeyReconnect); if (hotkeySocket) hotkeySocket.close(); });
+window.addEventListener("pageshow", () => { if (hotkeyStopped) { hotkeyStopped = false; connectHotkeys(); } });
+connectHotkeys();
 const flushSettings = async () => {
 	if (saving || !dirty) return;
 	saving = true;
@@ -129,7 +176,25 @@ const loadModel = async () => {
 		status("正在加载模型…"); await ensureRenderer();
 
 		const url = `/models/${path.split("/").map(encodeURIComponent).join("/")}`;
-		const next = await PIXI.live2d.Live2DModel.from(url, { autoInteract: false });
+		const [definitionResponse, resourcesResponse] = await Promise.all([fetch(url), fetch(`/api/model-resources?${new URLSearchParams({ model: path })}`)]);
+		if (!definitionResponse.ok || !resourcesResponse.ok) throw new Error("无法读取模型或动作资源");
+		const definition = await definitionResponse.json();
+		const resources = await resourcesResponse.json();
+		definition.url = new URL(url, location.href).href;
+		definition.FileReferences = definition.FileReferences || {};
+		const refs = definition.FileReferences;
+		refs.Expressions = refs.Expressions || [];
+		refs.Motions = refs.Motions || {};
+		const knownExpressions = new Set(refs.Expressions.map((entry) => entry.File));
+		const knownMotions = new Set(Object.values(refs.Motions).flat().map((entry) => entry.File));
+		for (const file of resources) {
+			if (file.toLowerCase().endsWith(".exp3.json") && !knownExpressions.has(file)) refs.Expressions.push({ Name: `文件：${file}`, File: file });
+			if (file.toLowerCase().endsWith(".motion3.json") && !knownMotions.has(file)) {
+				const group = `文件：${file}`;
+				if (!refs.Motions[group]) refs.Motions[group] = [{ File: file }];
+			}
+		}
+		const next = await PIXI.live2d.Live2DModel.from(definition, { autoInteract: false });
 		if (token !== loading) { next.destroy(); return false; }
 		next.anchor.set(0.5);
 		next.internalModel.on("beforeModelUpdate", () => {
@@ -150,7 +215,7 @@ const loadModel = async () => {
 			}
 		});
 		if (model) { app.stage.removeChild(model); model.destroy(); }
-		model = next; app.stage.addChild(model); status(isRender ? "" : "模型已加载"); return true;
+		model = next; loadedModelPath = path; activeExpression = null; app.stage.addChild(model); refreshHotkeys(); status(isRender ? "" : "模型已加载"); return true;
 	} catch (error) { if (token === loading) status(`模型加载失败：${error.message}`); return false; }
 };
 let scanning = false;
@@ -286,6 +351,53 @@ window.addEventListener("pagehide", stopTrackingTransport);
 window.addEventListener("pageshow", updateTrackingTransport);
 if (!isRender) {
 	let cameraDevices = [];
+	const drawHotkeys = () => {
+		const container = element("hotkeys");
+		container.replaceChildren();
+		const entries = Array.isArray(settings.hotkeys[settings.model]) ? settings.hotkeys[settings.model] : [];
+		const manager = loadedModelPath === settings.model ? model?.internalModel.motionManager : null;
+		const actions = [];
+		for (const [group, motions] of Object.entries(manager?.definitions || {})) {
+			(motions || []).forEach((motion, index) => actions.push({ label: `动作：${group} / ${motion.File || index}`, action: { type: "motion", group, index } }));
+		}
+		for (const expression of manager?.expressionManager?.definitions || []) actions.push({ label: `表情：${expression.Name}`, action: { type: "expression", name: expression.Name } });
+		actions.push({ label: "清除表情", action: { type: "resetExpression" } });
+		for (const item of entries) {
+			const box = document.createElement("div"); box.className = "hotkey-item";
+			const select = document.createElement("select"); select.setAttribute("aria-label", "动作或表情");
+			select.add(new Option("请选择动作或表情", ""));
+			for (const option of actions) select.add(new Option(option.label, JSON.stringify(option.action)));
+			const selected = JSON.stringify(item.action);
+			if (item.action && !actions.some((option) => JSON.stringify(option.action) === selected)) select.add(new Option("原动作不可用", selected));
+			select.value = item.action ? selected : "";
+			select.onchange = () => { item.action = select.value ? JSON.parse(select.value) : null; save(); };
+			const input = document.createElement("input"); input.readOnly = true; input.placeholder = "点击后按组合键"; input.value = (item.keys || []).join(" + "); input.setAttribute("aria-label", "设置热键");
+			const capture = new Set();
+			input.onfocus = () => { capture.clear(); input.value = "请按组合键"; setHotkeyCapture(true); };
+			input.onkeydown = (event) => { event.preventDefault(); event.stopPropagation(); if (!event.repeat) capture.add(event.code); input.value = [...capture].join(" + "); };
+			input.onkeyup = (event) => {
+				event.preventDefault(); event.stopPropagation();
+				const keys = [...capture].sort();
+				if (keys.some((code) => !supportedHotkeyCode(code))) { status("组合键包含暂不支持的按键"); input.value = (item.keys || []).join(" + "); }
+				else if (keys.length && entries.some((other) => other !== item && Array.isArray(other.keys) && other.keys.length === keys.length && keys.every((code) => other.keys.includes(code)))) { status("该组合键已被当前模型使用"); input.value = (item.keys || []).join(" + "); }
+				else if (keys.length) { item.keys = keys; input.value = keys.join(" + "); save(); }
+				capture.clear(); input.blur();
+			};
+			input.onblur = () => { capture.clear(); input.value = (item.keys || []).join(" + "); setHotkeyCapture(false); };
+			const row = document.createElement("div"); row.className = "row";
+			const enabled = document.createElement("button"); enabled.type = "button"; enabled.className = "secondary"; enabled.textContent = item.enabled ? "已启用" : "已停用";
+			enabled.onclick = () => { item.enabled = !item.enabled; save(); drawHotkeys(); };
+			const play = document.createElement("button"); play.type = "button"; play.className = "secondary"; play.textContent = "试运行"; play.onclick = () => { if (item.action) triggerHotkey(item.action); else status("请先选择动作或表情"); };
+			const remove = document.createElement("button"); remove.type = "button"; remove.className = "secondary"; remove.textContent = "删除"; remove.onclick = () => { entries.splice(entries.indexOf(item), 1); save(); drawHotkeys(); };
+			row.append(enabled, play, remove); box.append(select, input, row); container.appendChild(box);
+		}
+	};
+	refreshHotkeys = drawHotkeys;
+	element("addHotkey").onclick = () => {
+		if (!settings.model || !model || loadedModelPath !== settings.model) { status("请先选择并加载模型"); return; }
+		if (!Array.isArray(settings.hotkeys[settings.model])) settings.hotkeys[settings.model] = [];
+		settings.hotkeys[settings.model].push({ enabled: true, keys: [], action: null }); save(); drawHotkeys();
+	};
 	const updateCameraSelection = () => {
 		const select = element("cameraDevice");
 		const selected = settings.cameraDevice || "";
@@ -318,6 +430,7 @@ if (!isRender) {
 	const bind = () => {
 		updateRenderLink();
 		updateCameraSelection();
+		drawHotkeys();
 		for (const id of ["trackingTransport", "autoStartCamera", "autoBlink", "blinkInterval", "blinkDuration", "smoothing", "scale", "x", "y", "background", "transparent", "mirror"]) {
 			const field = element(id);
 			if (field.type === "checkbox") field.checked = settings[id]; else field.value = settings[id];
@@ -367,13 +480,6 @@ if (!isRender) {
 	element("start").onclick = async () => { const button = element("start"); button.disabled = true; try { if (!settings.cameraDevice) { status("请先选择摄像头"); return; } await command(`/api/start?camera=${encodeURIComponent(settings.cameraDevice)}`); } finally { button.disabled = false; } };
 	element("stop").onclick = () => command("/api/stop");
 }
-
-
-
-
-
-
-
 applyBackground();
 refreshSettings(true).then(() => { updateTrackingTransport(); if (isRender) { syncSelectedModel(); channel.postMessage({ type: "ready" }); } else { discoverModels(); window.loadCameraDevices(); } });
 setInterval(() => refreshSettings(), 2000);

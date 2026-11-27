@@ -14,6 +14,7 @@
 			<a href="#tracking-settings"><span aria-hidden="true">▣</span><span>追踪</span></a>
 			<a href="#blink-settings"><span aria-hidden="true">◡</span><span>眨眼</span></a>
 			<a href="#display-settings"><span aria-hidden="true">◫</span><span>画面</span></a>
+			<a href="#hotkey-settings"><span aria-hidden="true">⌨</span><span>热键</span></a>
 			<a href="#mapping-settings"><span aria-hidden="true">☷</span><span>参数</span></a>
 		</nav>
 		<a id="renderLink" class="render-link" href="/render.html" target="_blank" rel="noopener"><span class="render-dot"></span>纯渲染页</a>
@@ -60,6 +61,12 @@
 				<label>垂直位置 <output id="yValue"></output><input id="y" type="range" min="-1" max="1" step="0.01"></label>
 				<label>背景颜色<input id="background" type="color"></label>
 				<label class="check"><input id="transparent" type="checkbox"><span>透明背景</span></label>
+			</section>
+			<section id="hotkey-settings" class="card">
+				<div class="card-heading"><div><span class="card-kicker">HOTKEYS</span><h2>动作与表情</h2></div><span class="card-icon" aria-hidden="true">⌨</span></div>
+				<p class="hint">热键按模型分别保存。点击按键框后按下组合键；Windows 下可在后台触发。</p>
+				<div id="hotkeys"></div>
+				<button id="addHotkey" class="secondary" type="button">添加热键</button>
 			</section>
 			<section id="mapping-settings" class="card">
 				<div class="card-heading"><div><span class="card-kicker">PARAMETER MAPPING</span><h2>参数映射</h2></div><span class="card-icon" aria-hidden="true">☷</span></div>
