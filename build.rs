@@ -10,7 +10,7 @@ fn main() -> io::Result<()> {
 	let root: PathBuf = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").ok_or_else(|| io::Error::other("缺少 CARGO_MANIFEST_DIR"))?);
 	let web: PathBuf = root.join("web");
 	let vite: PathBuf = web.join("node_modules/vite/bin/vite.js");
-	let output: PathBuf = root.join("web-built/index.html");
+	let output: PathBuf = root.join("dist/index.html");
 	for source in ["web/index.html", "web/app.js", "web/style.css", "web/vite.config.mjs", "web/package.json", "web/package-lock.json", "web/vendor/live2dcubismcore.min.js"] {
 		println!("cargo:rerun-if-changed={source}");
 	}
@@ -27,6 +27,8 @@ fn main() -> io::Result<()> {
 		.args(["build", "--configLoader", "runner"])
 		.status()?;
 	if !status.success() { return Err(io::Error::other(format!("Vite 构建失败：{status}"))); }
-	let _: fs::Metadata = fs::metadata(&output)?;
+	let _: fs::Metadata = fs::metadata(&output).map_err(|error: io::Error| {
+		io::Error::new(error.kind(), format!("未找到前端构建产物 {}：{error}", output.display()))
+	})?;
 	Ok(())
 }
