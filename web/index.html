@@ -1,0 +1,75 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width,initial-scale=1">
+	<title>l2d-workbench</title>
+	<link rel="stylesheet" href="/style.css?v=2">
+</head>
+<body class="workspace">
+	<header class="topbar">
+		<a class="brand" href="#model-settings" aria-label="l2d-workbench"><span class="brand-mark">✦</span><span><strong>l2d-workbench</strong><small>模型与追踪设置</small></span></a>
+		<nav class="topnav" aria-label="设置分类">
+			<a href="#model-settings"><span aria-hidden="true">◉</span><span>模型</span></a>
+			<a href="#tracking-settings"><span aria-hidden="true">▣</span><span>追踪</span></a>
+			<a href="#blink-settings"><span aria-hidden="true">◡</span><span>眨眼</span></a>
+			<a href="#display-settings"><span aria-hidden="true">◫</span><span>画面</span></a>
+			<a href="#mapping-settings"><span aria-hidden="true">☷</span><span>参数</span></a>
+		</nav>
+		<a id="renderLink" class="render-link" href="/render.html" target="_blank" rel="noopener"><span class="render-dot"></span>纯渲染页</a>
+	</header>
+	<main class="layout">
+		<div class="preview">
+			<div id="stage"></div>
+			<div class="preview-label"><span class="preview-dot"></span>模型预览</div>
+			<div class="preview-foot">选择模型后，可在右侧启动摄像头</div>
+		</div>
+		<aside class="settings" aria-label="模型与追踪设置">
+			<div class="panel-heading"><div><span class="eyebrow">WORKSPACE</span><h1>设置</h1></div><span class="panel-heading-icon" aria-hidden="true">⚙</span></div>
+			<div id="status" class="status" role="status">等待加载模型</div>
+			<section id="model-settings" class="card">
+				<div class="card-heading"><div><span class="card-kicker">LIVE2D MODEL</span><h2>模型选择</h2></div><span class="card-icon" aria-hidden="true">◉</span></div>
+				<label>选择模型<select id="modelSelect"><option value="">正在扫描模型…</option></select></label>
+				<button id="rescan" class="secondary" type="button">重新扫描模型</button>
+				<p class="hint">模型列表来自模型目录及其子目录。</p>
+			</section>
+			<section id="tracking-settings" class="card">
+				<div class="card-heading"><div><span class="card-kicker">FACE TRACKING</span><h2>面部追踪</h2></div><span class="card-icon" aria-hidden="true">▣</span></div>
+				<label>摄像头<select id="cameraDevice"><option value="">正在读取摄像头…</option></select></label>
+				<button id="refreshCameras" class="secondary" type="button">刷新摄像头列表</button>
+				<label class="check"><input id="autoStartCamera" type="checkbox"><span>服务启动时自动开启摄像头</span></label>
+				<div class="row"><button id="start" type="button">启动摄像头</button><button id="stop" class="secondary" type="button">停止</button></div>
+				<div class="row"><button id="calibrate" class="secondary" type="button">校准当前姿态</button><button id="resetCalibration" class="secondary" type="button">重置校准</button></div>
+				<p id="trackingStatus" class="tracking-status" role="status">摄像头未启动</p>
+				<div class="card-divider"></div>
+				<label>追踪数据传输<select id="trackingTransport"><option value="poll">HTTP 轮询</option><option value="ws">WebSocket</option></select></label>
+				<label>平滑 <output id="smoothingValue"></output><input id="smoothing" type="range" min="0" max="0.95" step="0.05"></label>
+				<label class="check"><input id="mirror" type="checkbox"><span>镜像水平追踪</span></label>
+			</section>
+			<section id="blink-settings" class="card">
+				<div class="card-heading"><div><span class="card-kicker">EYE MOVEMENT</span><h2>自动眨眼</h2></div><span class="card-icon" aria-hidden="true">◡</span></div>
+				<label class="check"><input id="autoBlink" type="checkbox"><span>启用自动眨眼</span></label>
+				<label>眨眼间隔（秒） <output id="blinkIntervalValue"></output><input id="blinkInterval" type="range" min="1" max="15" step="0.5"></label>
+				<label>眨眼持续时间（秒） <output id="blinkDurationValue"></output><input id="blinkDuration" type="range" min="0.08" max="1" step="0.02"></label>
+				<p class="hint">自动眨眼与面部追踪的眼睛开合叠加。</p>
+			</section>
+			<section id="display-settings" class="card">
+				<div class="card-heading"><div><span class="card-kicker">MODEL VIEW</span><h2>画面设置</h2></div><span class="card-icon" aria-hidden="true">◫</span></div>
+				<label>模型缩放 <output id="scaleValue"></output><input id="scale" type="range" min="0.1" max="3" step="0.05"></label>
+				<label>水平位置 <output id="xValue"></output><input id="x" type="range" min="-1" max="1" step="0.01"></label>
+				<label>垂直位置 <output id="yValue"></output><input id="y" type="range" min="-1" max="1" step="0.01"></label>
+				<label>背景颜色<input id="background" type="color"></label>
+				<label class="check"><input id="transparent" type="checkbox"><span>透明背景</span></label>
+			</section>
+			<section id="mapping-settings" class="card">
+				<div class="card-heading"><div><span class="card-kicker">PARAMETER MAPPING</span><h2>参数映射</h2></div><span class="card-icon" aria-hidden="true">☷</span></div>
+				<p class="hint">输入模型参数 ID；留空可禁用。上下限留空表示不限制，在倍率和偏移计算后生效。</p>
+				<div id="mappings"></div>
+				<button id="resetMappings" class="secondary" type="button">恢复默认映射</button>
+			</section>
+			<p class="settings-end">l2d-workbench</p>
+		</aside>
+	</main>
+	<script src="/app.js?v=11" type="module"></script>
+</body>
+</html>

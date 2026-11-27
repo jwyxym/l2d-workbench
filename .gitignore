@@ -1,0 +1,12 @@
+﻿/target/
+/models/
+/OpenSeeFace/
+/vtube-decompiled/
+/config.db
+/config.db-journal
+/config.db-shm
+/config.db-wal
+/assets
+/dist/
+/web/node_modules/
+/web-built/

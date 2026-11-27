@@ -1,0 +1,16 @@
+﻿[package]
+name = "l2d-workbench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "fs", "time", "sync"] }
+serde = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false }
+nokhwa = { version = "0.10", default-features = false, features = ["input-native", "decoding"] }
+mediapipe = { git = "https://github.com/nikicat/mediapipe-rs", rev = "527037fa0fe1339750140283930bbb9560460e9e" }
+
+
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = "1"

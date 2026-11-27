@@ -1,0 +1,75 @@
+﻿name: Release Latest
+
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+
+concurrency:
+  group: release-latest
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows-release:
+    if: github.ref_type == 'branch'
+    name: 构建 Windows 发布包
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 安装 Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 Rust 构建文件
+        uses: Swatinem/rust-cache@v2
+
+      - name: 下载并校验面部识别模型
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path assets | Out-Null
+          curl.exe --fail --location --retry 3 --output assets/face_landmarker.task https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+          if ($LASTEXITCODE -ne 0) { throw "面部识别模型下载失败" }
+          $modelHash = (Get-FileHash -LiteralPath assets/face_landmarker.task -Algorithm SHA256).Hash
+          if ($modelHash -ne "64184E229B263107BC2B804C6625DB1341FF2BB731874B0BCC2FE6544E0BC9FF") {
+            throw "面部识别模型 SHA-256 校验失败: $modelHash"
+          }
+
+      - name: 编译 Windows 正式版
+        run: cargo build --release --locked
+
+      - name: 打包
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/l2d-workbench, dist/l2d-workbench/models | Out-Null
+          Copy-Item -LiteralPath target/release/l2d-workbench.exe -Destination dist/l2d-workbench/
+          Copy-Item -LiteralPath README.md -Destination dist/l2d-workbench/README.md
+          Compress-Archive -Path dist/l2d-workbench -DestinationPath dist/l2d-workbench-windows-x86_64.zip
+
+      - name: 创建或更新 release-latest 标签
+        shell: pwsh
+        run: |
+          git tag --force release-latest $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw "更新本地标签失败" }
+          git push --force origin refs/tags/release-latest
+          if ($LASTEXITCODE -ne 0) { throw "推送 release-latest 标签失败" }
+
+      - name: 更新 GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: release-latest
+          name: Release Latest
+          body: 自动构建的 Windows x86_64 最新版本。
+          make_latest: 'true'
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: dist/l2d-workbench-windows-x86_64.zip
