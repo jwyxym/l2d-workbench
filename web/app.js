@@ -17,6 +17,9 @@ const defaults = {
 		angleX: { label: "头部左右", id: "ParamAngleX", gain: 1, offset: 0 },
 		angleY: { label: "头部上下", id: "ParamAngleY", gain: 1, offset: 0 },
 		angleZ: { label: "头部倾斜", id: "ParamAngleZ", gain: 1, offset: 0 },
+		bodyX: { label: "身体左右", id: "ParamBodyAngleX", gain: 1 / 3, offset: 0, min: -10, max: 10 },
+		bodyY: { label: "身体上下", id: "ParamBodyAngleY", gain: 1 / 3, offset: 0, min: -10, max: 10 },
+		bodyZ: { label: "身体倾斜", id: "ParamBodyAngleZ", gain: 1 / 3, offset: 0, min: -10, max: 10 },
 		eyeLeft: { label: "左眼开合", id: "ParamEyeLOpen", gain: 1, offset: 0 },
 		eyeRight: { label: "右眼开合", id: "ParamEyeROpen", gain: 1, offset: 0 },
 		mouthOpen: { label: "嘴部开合", id: "ParamMouthOpenY", gain: 1, offset: 0 },
@@ -36,7 +39,7 @@ const readSettings = () => {
 };
 const normalizeMappings = (saved) => {
 	const mappings = {};
-	for (const [name, mapping] of Object.entries(defaults.mappings)) mappings[name] = { ...mapping, ...(saved?.[name] || {}), min: saved?.[name]?.min ?? null, max: saved?.[name]?.max ?? null };
+	for (const [name, mapping] of Object.entries(defaults.mappings)) mappings[name] = { ...mapping, ...(saved?.[name] || {}), min: saved?.[name] && Object.hasOwn(saved[name], "min") ? saved[name].min : mapping.min ?? null, max: saved?.[name] && Object.hasOwn(saved[name], "max") ? saved[name].max : mapping.max ?? null };
 	return mappings;
 };
 const migrateMappings = (target) => {
@@ -225,15 +228,18 @@ const loadModel = async () => {
 		const next = await PIXI.live2d.Live2DModel.from(definition, { autoInteract: false });
 		if (token !== loading) { next.destroy(); return false; }
 		next.anchor.set(0.5);
-		next.internalModel.on("beforeModelUpdate", () => {
+		const applyMappings = (beforePhysics) => {
 			const core = next.internalModel.coreModel;
 			const interval = Math.max(1, Number(settings.blinkInterval) || 4);
 			const duration = Math.min(interval, Math.max(0.08, Number(settings.blinkDuration) || 0.2));
 			const phase = (Date.now() / 1000) % interval;
 			const blink = settings.autoBlink && phase < duration ? (1 - Math.cos(2 * Math.PI * phase / duration)) / 2 : 0;
 			for (const [name, mapping] of Object.entries(currentMappings())) {
+				const pose = name.startsWith("angle") || name.startsWith("body");
+				if (pose !== beforePhysics) continue;
+				const source = { bodyX: "angleX", bodyY: "angleY", bodyZ: "angleZ" }[name] || name;
 				const eye = name === "eyeLeft" || name === "eyeRight";
-				const raw = eye && settings.autoBlink ? (faceFound && Number.isFinite(values[name]) ? values[name] : 1) * (1 - blink) : values[name];
+				const raw = eye && settings.autoBlink ? (faceFound && Number.isFinite(values[source]) ? values[source] : 1) * (1 - blink) : values[source];
 				if (mapping.id && Number.isFinite(raw)) {
 					let mapped = raw * Number(mapping.gain) + Number(mapping.offset);
 					if (mapping.min !== null && mapping.min !== undefined) mapped = Math.max(Number(mapping.min), mapped);
@@ -241,7 +247,9 @@ const loadModel = async () => {
 					try { core.setParameterValueById(mapping.id, mapped); } catch { /* 模型不包含该参数 */ }
 				}
 			}
-		});
+		};
+		next.internalModel.on("afterMotionUpdate", () => applyMappings(true));
+		next.internalModel.on("beforeModelUpdate", () => applyMappings(false));
 		if (model) { app.stage.removeChild(model); model.destroy(); }
 		model = next; loadedModelPath = path; activeExpression = null; app.stage.addChild(model); refreshHotkeys(); status(isRender ? "" : "模型已加载"); return true;
 	} catch (error) { if (token === loading) status(`模型加载失败：${error.message}`); return false; }
