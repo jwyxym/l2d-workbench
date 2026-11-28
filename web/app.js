@@ -75,21 +75,32 @@ let loading = 0;
 let activeExpression = null;
 const channel = new BroadcastChannel("l2d-workbench-v2");
 const status = (message) => { const target = element(isRender ? "renderStatus" : "status"); if (target) target.textContent = message; };
-const runHotkey = async (action, report = true) => {
-	if (!model || loadedModelPath !== settings.model || !action) return;
-	try {
-		let success = true;
-		if (action.type === "motion") success = await model.motion(action.group, action.index, 3);
-		else if (action.type === "expression") {
-			const manager = model.internalModel.motionManager.expressionManager;
-			if (!manager) throw new Error("模型没有可用表情");
-			if (activeExpression === action.name) { manager.resetExpression(); activeExpression = null; }
-			else { success = await model.expression(action.name); if (success) activeExpression = action.name; }
-		} else if (action.type === "resetExpression") {
-			model.internalModel.motionManager.expressionManager?.resetExpression(); activeExpression = null;
-		} else return;
-		if (!success) throw new Error("动作或表情无法播放，请检查模型文件");
-	} catch (error) { if (report) status(`热键执行失败：${error.message}`); }
+let hotkeyQueue = Promise.resolve();
+const runHotkey = (action, report = true) => {
+	const target = model;
+	const targetPath = settings.model;
+	if (!target || loadedModelPath !== targetPath || !action) return;
+	hotkeyQueue = hotkeyQueue.then(async () => {
+		if (target !== model || targetPath !== settings.model || loadedModelPath !== targetPath) return;
+		try {
+			let success = true;
+			if (action.type === "motion") {
+				target.internalModel.motionManager.stopAllMotions();
+				success = await target.motion(action.group, action.index, 3);
+			}
+			else if (action.type === "expression") {
+				const manager = target.internalModel.motionManager.expressionManager;
+				if (!manager) throw new Error("模型没有可用表情");
+				if (activeExpression === action.name) { manager.resetExpression(); manager.currentExpression = manager.defaultExpression; activeExpression = null; }
+				else { success = await target.expression(action.name); if (success && target === model) activeExpression = action.name; }
+			} else if (action.type === "resetExpression") {
+				const manager = target.internalModel.motionManager.expressionManager;
+				if (manager) { manager.resetExpression(); manager.currentExpression = manager.defaultExpression; }
+				activeExpression = null;
+			} else return;
+			if (!success) throw new Error("动作或表情无法播放，请检查模型文件");
+		} catch (error) { if (report) status(`热键执行失败：${error.message}`); }
+	});
 };
 const hotkeyRequest = async (path, data) => {
 	const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-L2D-Workbench-Request": "1" }, body: JSON.stringify(data) });
