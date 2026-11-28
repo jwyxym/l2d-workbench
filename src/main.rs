@@ -22,6 +22,7 @@ use state::*;
 use server::authorize;
 
 const FACE_MODEL: &[u8] = include_bytes!("../assets/face_landmarker.task");
+#[cfg(not(debug_assertions))]
 const FRONTEND: &str = include_str!("../dist/index.html");
 type ApiError = (StatusCode, String);
 

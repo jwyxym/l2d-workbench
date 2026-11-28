@@ -1,11 +1,16 @@
-use std::time::Duration;
+use std::{
+	path::{Path, PathBuf},
+	time::Duration,
+};
 use axum::{extract::{ws::{Message, WebSocket, WebSocketUpgrade}, State}, http::{header, HeaderMap, StatusCode}, response::{IntoResponse, Response}, routing::{get, post}, Router};
 use serde_json::{json, Value};
 use tokio::sync::watch;
-use crate::{hotkeys, models, settings, state::{AppState, FrameResponse}, tracking, ApiError, FRONTEND};
+use crate::{hotkeys, models, settings, state::{AppState, FrameResponse}, tracking, ApiError};
+#[cfg(not(debug_assertions))]
+use crate::FRONTEND;
 
 pub(crate) fn router(state: AppState) -> Router {
-	Router::new()
+	let router: Router<AppState> = Router::new()
 		.route("/", get(index))
 		.route("/index.html", get(index))
 		.route("/render.html", get(index))
@@ -22,8 +27,15 @@ pub(crate) fn router(state: AppState) -> Router {
 		.route("/api/stop", post(tracking::stop))
 		.route("/api/calibrate", post(tracking::calibrate))
 		.route("/api/reset-calibration", post(tracking::reset_calibration))
-		.route("/models/{*path}", get(models::model_file))
-		.with_state(state)
+		.route("/models/{*path}", get(models::model_file));
+	#[cfg(debug_assertions)]
+	let router: Router<AppState> = router
+		.route("/app.js", get(debug_app))
+		.route("/style.css", get(debug_style))
+		.route("/debug/pixi.js", get(debug_pixi))
+		.route("/debug/cubism-core.js", get(debug_cubism_core))
+		.route("/debug/live2d.js", get(debug_live2d));
+	router.with_state(state)
 }
 
 pub(crate) fn authorize(headers: &HeaderMap) -> Result<(), ApiError> {
@@ -74,6 +86,39 @@ async fn stream_frames(mut socket: WebSocket, state: AppState) {
 		}
 	}
 }
+#[cfg(not(debug_assertions))]
 pub(crate) async fn index() -> impl IntoResponse { ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], FRONTEND) }
+
+#[cfg(debug_assertions)]
+async fn debug_file(path: &str, content_type: &str) -> Response {
+	let file: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("web").join(path);
+	match tokio::fs::read(&file).await {
+		Ok(data) => ([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "no-store"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], data).into_response(),
+		Err(_) => (StatusCode::NOT_FOUND, format!("找不到前端文件：{}", file.display())).into_response(),
+	}
+}
+
+#[cfg(debug_assertions)]
+pub(crate) async fn index() -> Response {
+	let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("web/index.html");
+	match tokio::fs::read_to_string(&path).await {
+		Ok(html) => {
+			let html: String = html.replace("</head>", "<script src=\"/debug/pixi.js\"></script>\n<script src=\"/debug/cubism-core.js\"></script>\n<script src=\"/debug/live2d.js\"></script>\n</head>");
+			([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], html).into_response()
+		}
+		Err(_) => (StatusCode::NOT_FOUND, format!("找不到前端页面：{}", path.display())).into_response(),
+	}
+}
+
+#[cfg(debug_assertions)]
+async fn debug_app() -> Response { debug_file("app.js", "text/javascript; charset=utf-8").await }
+#[cfg(debug_assertions)]
+async fn debug_style() -> Response { debug_file("style.css", "text/css; charset=utf-8").await }
+#[cfg(debug_assertions)]
+async fn debug_pixi() -> Response { debug_file("node_modules/pixi.js/dist/browser/pixi.min.js", "text/javascript; charset=utf-8").await }
+#[cfg(debug_assertions)]
+async fn debug_cubism_core() -> Response { debug_file("vendor/live2dcubismcore.min.js", "text/javascript; charset=utf-8").await }
+#[cfg(debug_assertions)]
+async fn debug_live2d() -> Response { debug_file("node_modules/pixi-live2d-display/dist/cubism4.min.js", "text/javascript; charset=utf-8").await }
 
 

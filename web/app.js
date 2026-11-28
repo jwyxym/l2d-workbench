@@ -12,7 +12,7 @@ if (isRenderPage) {
 }
 
 const defaults = {
-	model: "", cameraDevice: "", trackingTransport: "poll", autoStartCamera: false, autoBlink: false, blinkInterval: 4, blinkDuration: 0.2, smoothing: 0.6, mirror: true, scale: 1, x: 0, y: 0, background: "#202330", transparent: true, hotkeys: {},
+	model: "", cameraDevice: "", trackingTransport: "poll", autoStartCamera: false, autoBlink: false, blinkInterval: 4, blinkDuration: 0.2, smoothing: 0.6, mirror: true, scale: 1, x: 0, y: 0, background: "#202330", transparent: true, hotkeys: {}, modelMappings: {},
 	mappings: {
 		angleX: { label: "头部左右", id: "ParamAngleX", gain: 1, offset: 0 },
 		angleY: { label: "头部上下", id: "ParamAngleY", gain: 1, offset: 0 },
@@ -31,18 +31,33 @@ const isRender = isRenderPage;
 const renderModel = isRender ? new URLSearchParams(location.search).get("model") || "" : "";
 const element = (id) => document.getElementById(id);
 const readSettings = () => {
-	try { const saved = JSON.parse(localStorage.getItem(key) || localStorage.getItem(legacyKey) || "{}"); return { ...structuredClone(defaults), ...saved, mappings: { ...structuredClone(defaults.mappings), ...saved.mappings } }; }
-	catch { return structuredClone(defaults); }
+	try { return JSON.parse(localStorage.getItem(key) || localStorage.getItem(legacyKey) || "{}"); }
+	catch { return {}; }
+};
+const normalizeMappings = (saved) => {
+	const mappings = {};
+	for (const [name, mapping] of Object.entries(defaults.mappings)) mappings[name] = { ...mapping, ...(saved?.[name] || {}), min: saved?.[name]?.min ?? null, max: saved?.[name]?.max ?? null };
+	return mappings;
+};
+const migrateMappings = (target) => {
+	if (!target.model || !target.mappings || typeof target.mappings !== "object" || Array.isArray(target.mappings)) return false;
+	if (!Object.hasOwn(target.modelMappings, target.model)) target.modelMappings[target.model] = normalizeMappings(target.mappings);
+	delete target.mappings;
+	return true;
 };
 const mergeSettings = (saved) => {
 	const merged = { ...structuredClone(defaults), ...(saved || {}) };
 	if (!merged.hotkeys || typeof merged.hotkeys !== "object" || Array.isArray(merged.hotkeys)) merged.hotkeys = {};
-	merged.mappings = {};
-	for (const [name, mapping] of Object.entries(defaults.mappings)) merged.mappings[name] = { ...mapping, ...(saved?.mappings?.[name] || {}), min: saved?.mappings?.[name]?.min ?? null, max: saved?.mappings?.[name]?.max ?? null };
+	if (!merged.modelMappings || typeof merged.modelMappings !== "object" || Array.isArray(merged.modelMappings)) merged.modelMappings = {};
+	for (const [path, mappings] of Object.entries(merged.modelMappings)) merged.modelMappings[path] = normalizeMappings(mappings);
+	if (!Object.hasOwn(saved || {}, "mappings")) delete merged.mappings;
+	migrateMappings(merged);
 	return merged;
 };
 let settings = mergeSettings(readSettings());
 if (isRender) settings.model = renderModel;
+const defaultMappings = normalizeMappings();
+const currentMappings = () => settings.modelMappings[settings.model] || defaultMappings;
 let revision = 0;
 let dirty = false;
 let saving = false;
@@ -134,12 +149,14 @@ const applySettingsSnapshot = (data, initial = false) => {
 	if (data.revision < revision || (!initial && data.revision === revision)) return;
 	if (data.settings) {
 		const previousModel = settings.model;
+		const needsMigration = !isRender && !!data.settings.model && !!data.settings.mappings;
 		settings = mergeSettings(data.settings);
 		if (isRender) settings.model = renderModel;
 		revision = data.revision;
 		refreshForm(); applyBackground();
 		if (!initial) updateTrackingTransport();
 		if (!initial && previousModel !== settings.model) syncSelectedModel();
+		if (needsMigration) save();
 	} else if (initial && !isRender) {
 		save();
 	}
@@ -203,7 +220,7 @@ const loadModel = async () => {
 			const duration = Math.min(interval, Math.max(0.08, Number(settings.blinkDuration) || 0.2));
 			const phase = (Date.now() / 1000) % interval;
 			const blink = settings.autoBlink && phase < duration ? (1 - Math.cos(2 * Math.PI * phase / duration)) / 2 : 0;
-			for (const [name, mapping] of Object.entries(settings.mappings)) {
+			for (const [name, mapping] of Object.entries(currentMappings())) {
 				const eye = name === "eyeLeft" || name === "eyeRight";
 				const raw = eye && settings.autoBlink ? (faceFound && Number.isFinite(values[name]) ? values[name] : 1) * (1 - blink) : values[name];
 				if (mapping.id && Number.isFinite(raw)) {
@@ -438,25 +455,29 @@ if (!isRender) {
 			field.oninput = () => { settings[id] = field.type === "checkbox" ? field.checked : numeric.includes(id) ? Number(field.value) : field.value; if (numeric.includes(id) && element(`${id}Value`)) element(`${id}Value`).textContent = settings[id]; applyBackground(); if (id === "trackingTransport") updateTrackingTransport(); save(); };
 		}
 		const container = element("mappings"); container.replaceChildren();
-		for (const [name, mapping] of Object.entries(settings.mappings)) {
+		const mappings = settings.modelMappings[settings.model] || structuredClone(defaultMappings);
+		for (const [name, mapping] of Object.entries(mappings)) {
 			const label = document.createElement("div"); label.className = "map-label"; label.textContent = mapping.label; container.appendChild(label);
 			const row = document.createElement("div"); row.className = "map";
 			for (const field of ["id", "gain", "offset"]) {
 				const input = document.createElement("input"); input.type = field === "id" ? "text" : "number"; input.step = "0.1"; input.placeholder = field === "id" ? "参数 ID" : field === "gain" ? "倍率" : "偏移"; input.title = input.placeholder; input.value = mapping[field];
-				input.onchange = () => { settings.mappings[name][field] = field === "id" ? input.value : Number(input.value); save(); }; row.appendChild(input);
+				input.disabled = !settings.model;
+				input.onchange = () => { if (!settings.modelMappings[settings.model]) settings.modelMappings[settings.model] = mappings; mappings[name][field] = field === "id" ? input.value : Number(input.value); save(); }; row.appendChild(input);
 			}
 			container.appendChild(row);
 			const limits = document.createElement("div"); limits.className = "limits";
 			for (const field of ["min", "max"]) {
 				const label = document.createElement("label"); label.textContent = field === "min" ? "下限" : "上限";
 				const input = document.createElement("input"); input.type = "number"; input.step = "any"; input.placeholder = "不限制"; input.value = mapping[field] ?? "";
+				input.disabled = !settings.model;
 				input.onchange = () => {
 					const value = input.value === "" ? null : Number(input.value);
-					const other = settings.mappings[name][field === "min" ? "max" : "min"];
+					const other = mappings[name][field === "min" ? "max" : "min"];
 					if ((value !== null && !Number.isFinite(value)) || (value !== null && other !== null && other !== undefined && (field === "min" ? value > other : value < other))) {
-						input.value = settings.mappings[name][field] ?? ""; status("参数下限不能大于上限"); return;
+						input.value = mappings[name][field] ?? ""; status("参数下限不能大于上限"); return;
 					}
-					settings.mappings[name][field] = value; save();
+					if (!settings.modelMappings[settings.model]) settings.modelMappings[settings.model] = mappings;
+					mappings[name][field] = value; save();
 				};
 				label.appendChild(input); limits.appendChild(label);
 			}
@@ -473,8 +494,8 @@ if (!isRender) {
 	element("refreshCameras").onclick = loadCameras;
 	element("cameraDevice").onchange = () => { settings.cameraDevice = element("cameraDevice").value; delete settings.camera; save(); };
 	element("rescan").onclick = () => { discoverModels(); channel.postMessage({ type: "rescan" }); };
-	element("modelSelect").onchange = () => { settings.model = element("modelSelect").value; updateRenderLink(); save(); syncSelectedModel(); };
-	element("resetMappings").onclick = () => { settings.mappings = structuredClone(defaults.mappings); bind(); save(); };
+	element("modelSelect").onchange = () => { settings.model = element("modelSelect").value; migrateMappings(settings); bind(); save(); syncSelectedModel(); };
+	element("resetMappings").onclick = () => { if (!settings.model) { status("请先选择模型"); return; } settings.modelMappings[settings.model] = normalizeMappings(); bind(); save(); };
 	element("calibrate").onclick = () => command("/api/calibrate");
 	element("resetCalibration").onclick = () => command("/api/reset-calibration");
 	element("start").onclick = async () => { const button = element("start"); button.disabled = true; try { if (!settings.cameraDevice) { status("请先选择摄像头"); return; } await command(`/api/start?camera=${encodeURIComponent(settings.cameraDevice)}`); } finally { button.disabled = false; } };

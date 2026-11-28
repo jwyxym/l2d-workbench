@@ -17,20 +17,26 @@ pub(crate) fn snapshot(state: &AppState) -> Result<Value, ApiError> {
 pub(crate) async fn get(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
 	Ok(Json(snapshot(&state)?))
 }
+fn validate_mappings(value: &Value) -> Result<(), ApiError> {
+	let mappings: &serde_json::Map<String, Value> = value.as_object().ok_or((StatusCode::BAD_REQUEST, "参数映射格式无效".into()))?;
+	for mapping in mappings.values() {
+		let mapping: &serde_json::Map<String, Value> = mapping.as_object().ok_or((StatusCode::BAD_REQUEST, "参数映射格式无效".into()))?;
+		let min: Option<f64> = mapping.get("min").and_then(Value::as_f64);
+		let max: Option<f64> = mapping.get("max").and_then(Value::as_f64);
+		for key in ["min", "max"] {
+			if let Some(value) = mapping.get(key) { if !value.is_null() && !value.is_number() { return Err((StatusCode::BAD_REQUEST, "参数上下限必须是数字或空值".into())); } }
+		}
+		if min.zip(max).map(|(min, max): (f64, f64)| min > max).unwrap_or(false) { return Err((StatusCode::BAD_REQUEST, "参数下限不能大于上限".into())); }
+	}
+	Ok(())
+}
 pub(crate) async fn put(State(state): State<AppState>, headers: HeaderMap, Json(settings): Json<Value>) -> Result<Json<Value>, ApiError> {
 	authorize(&headers)?;
 	let object: &serde_json::Map<String, Value> = settings.as_object().ok_or((StatusCode::BAD_REQUEST, "设置必须是 JSON 对象".into()))?;
-	if let Some(mappings) = object.get("mappings") {
-		let mappings: &serde_json::Map<String, Value> = mappings.as_object().ok_or((StatusCode::BAD_REQUEST, "参数映射格式无效".into()))?;
-		for mapping in mappings.values() {
-			let mapping: &serde_json::Map<String, Value> = mapping.as_object().ok_or((StatusCode::BAD_REQUEST, "参数映射格式无效".into()))?;
-			let min: Option<f64> = mapping.get("min").and_then(Value::as_f64);
-			let max: Option<f64> = mapping.get("max").and_then(Value::as_f64);
-			for key in ["min", "max"] {
-				if let Some(value) = mapping.get(key) { if !value.is_null() && !value.is_number() { return Err((StatusCode::BAD_REQUEST, "参数上下限必须是数字或空值".into())); } }
-			}
-			if min.zip(max).map(|(min, max): (f64, f64)| min > max).unwrap_or(false) { return Err((StatusCode::BAD_REQUEST, "参数下限不能大于上限".into())); }
-		}
+	if let Some(mappings) = object.get("mappings") { validate_mappings(mappings)?; }
+	if let Some(models) = object.get("modelMappings") {
+		let models: &serde_json::Map<String, Value> = models.as_object().ok_or((StatusCode::BAD_REQUEST, "模型参数映射格式无效".into()))?;
+		for mappings in models.values() { validate_mappings(mappings)?; }
 	}
 	let content: String = serde_json::to_string(&settings).map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
 	if content.len() > 65536 { return Err((StatusCode::PAYLOAD_TOO_LARGE, "设置数据过大".into())); }
